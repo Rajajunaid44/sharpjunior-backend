@@ -1,0 +1,10 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.env
+*.pt
+*.db
+alish_out/
+static/videos/
+parent_store.json

@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: sharpjunior-api
+    runtime: docker
+    region: singapore
+    plan: pro max
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: api-data
+      mountPath: /data
+      sizeGB: 30
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: VIDEO_DIR
+        value: /data/videos
+      - key: ALISH_OUT_DIR
+        value: /data/alish_out
+      - key: ALISH_CKPT
+        value: /data/models/vitsiboy_ckpt_460000.pt
+      - key: URDU_VITS_CHECKPOINT
+        value: /data/models/vitsiboy_ckpt_339000.pt
+      - key: ALLOWED_ORIGINS
+        value: https://sharpjunior.me,https://www.sharpjunior.me
+      - key: PYTHONUNBUFFERED
+        value: "1"
+
+  - type: web
+    name: sharpjunior-moral
+    runtime: docker
+    region: singapore
+    plan: pro
+    rootDir: moral_backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: moral-model
+      mountPath: /app/model
+      sizeGB: 5
+    envVars:
+      - key: ALLOWED_ORIGINS
+        value: https://sharpjunior.me,https://www.sharpjunior.me
