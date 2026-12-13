@@ -21,7 +21,10 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 tokenizer = None
 model = None
 
-questions_df = pd.read_csv("questions.csv")
+try:
+    questions_df = pd.read_csv("questions.csv", encoding="utf-8")
+except UnicodeDecodeError:
+    questions_df = pd.read_csv("questions.csv", encoding="cp1252")
 
 
 def ensure_model():
