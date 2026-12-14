@@ -12,14 +12,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from config import STATIC_DIR, VIDEO_DIR, PASS_THRESHOLD
-import parent_service as store
 from powerup_router import router as powerup_router
 import alish_tts
 from urdu_vits_service import synthesize_urdu_vits_to_file
 from video_engine import create_falah_video, create_story_video, create_task_video
 from video_guard import run_with_guard
+from security import guard
 
-app = FastAPI(title="Sharp Junior AI Backend")
+app = FastAPI(title="Sharp Junior AI Backend", docs_url=None, redoc_url=None, openapi_url=None)
 
 ALLOWED_ORIGINS = [
     o.strip()
@@ -27,6 +27,7 @@ ALLOWED_ORIGINS = [
     if o.strip()
 ]
 
+app.middleware("http")(guard)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -85,61 +86,6 @@ class NarratorGenerateRequest(BaseModel):
     denoise: bool = True
 
 
-class BrainBoxEvalRequest(BaseModel):
-    storyId: str = ""
-    categoryId: str = ""
-    topic: str
-    nextTopic: str | None = None
-    score: int
-    total: int
-    seconds: int = 0
-    threshold: float = PASS_THRESHOLD
-
-
-class StarsRequest(BaseModel):
-    amount: int
-    reason: str = ""
-
-
-class ActivityRequest(BaseModel):
-    module: str
-    topicId: str
-    topicTitle: str
-    right: int
-    total: int
-    seconds: int = 0
-    replay: bool = False
-
-
-class OtpSendRequest(BaseModel):
-    email: str
-
-
-class OtpVerifyRequest(BaseModel):
-    email: str
-    code: str
-
-
-class PinRequest(BaseModel):
-    pin: str
-
-
-class ApprovalSettingRequest(BaseModel):
-    requireApproval: bool
-
-
-class TaskSubmitRequest(BaseModel):
-    taskId: str
-    title: str
-    reward: int
-    seconds: int = 0
-
-
-class TaskDecideRequest(BaseModel):
-    id: str
-    approve: bool
-
-
 @app.get("/api/health")
 def health():
     return {"status": "ok", "threshold": PASS_THRESHOLD}
@@ -148,27 +94,6 @@ def health():
 @app.get("/voices")
 async def list_voices():
     return await edge_tts.list_voices()
-
-
-@app.get("/api/profile")
-def profile():
-    return store.get_profile()
-
-
-@app.post("/api/stars")
-def add_stars(req: StarsRequest):
-    total = store.add_stars(req.amount)
-    return {"stars": total}
-
-
-@app.post("/api/activity")
-def log_activity(req: ActivityRequest):
-    return store.log_activity(req.model_dump())
-
-
-@app.get("/api/activity")
-def get_activity():
-    return store.get_activity()
 
 
 async def _speak_urdu(text: str, gender: str):
@@ -278,6 +203,8 @@ async def brainbox_generate(req: StoryRequest):
             gender=req.gender,
             regenerate=bool(req.regenerate or req.force_new),
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(exc))
@@ -294,6 +221,8 @@ async def falah_generate(req: FalahVideoRequest):
             gender=req.gender,
             regenerate=bool(req.regenerate or req.force_new),
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(exc))
@@ -313,96 +242,11 @@ async def tasktown_video(req: TaskVideoRequest):
             gender=req.gender,
             regenerate=bool(req.regenerate or req.force_new),
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(exc))
-
-
-@app.post("/api/brainbox/evaluate")
-def brainbox_evaluate(req: BrainBoxEvalRequest):
-    total = max(req.total, 1)
-    accuracy = req.score / total
-    passed = accuracy >= req.threshold
-
-    stars_earned = req.score * 5 if passed else req.score * 2
-    total_stars = store.add_stars(stars_earned)
-
-    unlocked_list = []
-    if passed and req.categoryId and req.nextTopic:
-        unlocked_list = store.unlock_topic(req.categoryId, req.nextTopic)
-
-    store.log_activity({
-        "module": "brainbox",
-        "topicId": req.topic,
-        "topicTitle": req.topic,
-        "right": req.score,
-        "total": total,
-        "seconds": req.seconds,
-        "replay": False,
-    })
-
-    return {
-        "passed": passed,
-        "accuracy": round(accuracy * 100, 1),
-        "thresholdPercent": round(req.threshold * 100, 1),
-        "starsEarned": stars_earned,
-        "totalStars": total_stars,
-        "unlockedNext": passed and bool(req.nextTopic),
-        "nextTopic": req.nextTopic if passed else None,
-        "unlockedTopics": unlocked_list,
-    }
-
-
-@app.post("/api/parent/send-otp")
-def parent_send_otp(req: OtpSendRequest):
-    try:
-        return store.send_parent_otp(req.email)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-
-@app.post("/api/parent/verify-otp")
-def parent_verify_otp(req: OtpVerifyRequest):
-    ok = store.verify_parent_otp(req.email, req.code)
-    return {"verified": ok, "settings": store.get_parent_settings()}
-
-
-@app.get("/api/parent/settings")
-def parent_settings():
-    return store.get_parent_settings()
-
-
-@app.post("/api/parent/pin")
-def parent_set_pin(req: PinRequest):
-    return {"ok": store.set_parent_pin(req.pin)}
-
-
-@app.post("/api/parent/verify-pin")
-def parent_verify_pin(req: PinRequest):
-    return {"ok": store.verify_pin(req.pin) if hasattr(store, "verify_pin") else store.verify_parent_pin(req.pin)}
-
-
-@app.post("/api/parent/approval-setting")
-def parent_approval_setting(req: ApprovalSettingRequest):
-    return store.set_require_approval(req.requireApproval)
-
-
-@app.get("/api/tasks/submissions")
-def task_submissions(status: str | None = None, day: str | None = None):
-    return store.list_submissions(status_filter=status, day_filter=day)
-
-
-@app.post("/api/tasks/submit")
-def task_submit(req: TaskSubmitRequest):
-    return store.submit_task(req.model_dump())
-
-
-@app.post("/api/tasks/decide")
-def task_decide(req: TaskDecideRequest):
-    updated = store.decide_task(req.id, req.approve)
-    if not updated:
-        raise HTTPException(status_code=404, detail="Submission not found")
-    return updated
 
 
 if __name__ == "__main__":

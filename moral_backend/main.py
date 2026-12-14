@@ -1,4 +1,5 @@
 import os
+import threading
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import pandas as pd
@@ -27,7 +28,15 @@ except UnicodeDecodeError:
     questions_df = pd.read_csv("questions.csv", encoding="cp1252")
 
 
+_load_lock = threading.Lock()
+
+
 def ensure_model():
+    with _load_lock:
+        _load_model()
+
+
+def _load_model():
     global tokenizer, model
     if model is not None:
         return
@@ -74,7 +83,7 @@ async def get_question():
     }
 
 @app.post("/predict")
-async def predict(data: dict):
+def predict(data: dict):  # def: threadpool mein chalta hai, dusre users nahi rukte
     situation = data.get("situation")
     option_A  = data.get("option_A")
     option_B  = data.get("option_B")

@@ -1,4 +1,5 @@
 import os
+import threading
 import sys
 import time
 import uuid
@@ -155,6 +156,9 @@ def _synth_ipa_line(
     return audio.squeeze().cpu().numpy().astype(np.float32)
 
 
+_infer_lock = threading.Lock()
+
+
 def synthesize_urdu_vits_to_file(
     text: str,
     checkpoint_path: Optional[str] = None,
@@ -180,34 +184,35 @@ def synthesize_urdu_vits_to_file(
     ipa_parts = [_fetch_ipa(chunk, url, key) for chunk in _chunk_text(clean_text)]
     ipa = " ".join(ipa_parts).strip()
 
-    net_g, tok, device = _load_cached_vits(
-        ckpt_path=ckpt_file,
-        use_ema=use_ema,
-        metadata_for_vocab=DEFAULT_METADATA,
-    )
-
-    sentences = V.split_sentences(ipa) or [(ipa, "")]
-    pieces: list[np.ndarray] = []
-
-    for i, (sent_ipa, mark) in enumerate(sentences):
-        piece = _synth_ipa_line(
-            net_g=net_g,
-            tok=tok,
-            ipa=sent_ipa,
-            device=device,
-            noise_scale=noise_scale,
-            noise_scale_w=noise_scale_w,
-            length_scale=length_scale,
-            streaming=streaming,
+    with _infer_lock:  # CPU par ek waqt mein ek awaz
+        net_g, tok, device = _load_cached_vits(
+            ckpt_path=ckpt_file,
+            use_ema=use_ema,
+            metadata_for_vocab=DEFAULT_METADATA,
         )
-        fade = min(int(sample_rate * 0.01), len(piece) // 4)
-        if fade > 0:
-            piece = piece.copy()
-            piece[-fade:] *= np.linspace(1.0, 0.0, fade)
-        pieces.append(piece)
-        if i < len(sentences) - 1:
-            pause_ms = V._pause_duration_ms(mark, silence_ms)
-            pieces.append(np.zeros(int(sample_rate * pause_ms / 1000), dtype=np.float32))
+
+        sentences = V.split_sentences(ipa) or [(ipa, "")]
+        pieces: list[np.ndarray] = []
+
+        for i, (sent_ipa, mark) in enumerate(sentences):
+            piece = _synth_ipa_line(
+                net_g=net_g,
+                tok=tok,
+                ipa=sent_ipa,
+                device=device,
+                noise_scale=noise_scale,
+                noise_scale_w=noise_scale_w,
+                length_scale=length_scale,
+                streaming=streaming,
+            )
+            fade = min(int(sample_rate * 0.01), len(piece) // 4)
+            if fade > 0:
+                piece = piece.copy()
+                piece[-fade:] *= np.linspace(1.0, 0.0, fade)
+            pieces.append(piece)
+            if i < len(sentences) - 1:
+                pause_ms = V._pause_duration_ms(mark, silence_ms)
+                pieces.append(np.zeros(int(sample_rate * pause_ms / 1000), dtype=np.float32))
 
     audio = np.concatenate(pieces) if pieces else np.zeros(sample_rate, dtype=np.float32)
     if denoise:

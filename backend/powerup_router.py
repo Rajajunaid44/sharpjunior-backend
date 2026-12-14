@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from video_guard import video_is_alive
+from jobs import run_job
 
 router = APIRouter(prefix="/api/powerup", tags=["powerup"])
 
@@ -198,7 +199,8 @@ async def _run_attached_video_engine(
 
     fn = getattr(mod, "create_task_video")
     if asyncio.iscoroutinefunction(fn):
-        res = await fn(
+        res = await run_job(
+            fn,
             topic=topic,
             task_title=task_title,
             language=language,
@@ -255,8 +257,9 @@ def _compute_unlocked_level() -> int:
 def get_catalog():
     return {
         "levels": POWERUP_LEVELS,
-        "unlockedLevel": max(_UNLOCKED_LEVEL, _compute_unlocked_level()),
-        "completedIds": sorted(_COMPLETED_IDS),
+        # Progress har user ki apni hai (Supabase); server sirf catalog deta hai
+        "unlockedLevel": 1,
+        "completedIds": [],
     }
 
 
@@ -291,6 +294,8 @@ async def generate_powerup_video(req: GeneratePowerupVideoRequest):
             "cached": bool(engine_res.get("cached", False)),
             "source": "attached_video_engine",
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         print(f"[POWERUP VIDEO ENGINE ERROR] {exc}")
         return {
@@ -308,10 +313,6 @@ def start_activity(req: StartSessionRequest):
         raise HTTPException(status_code=404, detail="Activity not found")
 
     lvl_num, act = found
-    current_unlocked = max(_UNLOCKED_LEVEL, _compute_unlocked_level())
-    if lvl_num > current_unlocked:
-        raise HTTPException(status_code=403, detail="Level is locked")
-
     now_ts = time.monotonic()
     session_id = f"pu_{int(now_ts * 1000)}_{req.activityId}"
     min_total_sec = act["pumpSeconds"]
@@ -355,14 +356,11 @@ def complete_activity(req: CompleteActivityRequest):
             raise HTTPException(status_code=400, detail="One or more answers are incorrect")
 
     session["completed"] = True
-    _COMPLETED_IDS.add(req.activityId)
-    global _UNLOCKED_LEVEL
-    _UNLOCKED_LEVEL = max(_UNLOCKED_LEVEL, _compute_unlocked_level())
 
     return {
         "ok": True,
         "activityId": req.activityId,
         "starsEarned": act["rewardStars"],
-        "unlockedLevel": _UNLOCKED_LEVEL,
-        "completedIds": sorted(_COMPLETED_IDS),
+        "unlockedLevel": 1,
+        "completedIds": [req.activityId],
     }

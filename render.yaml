@@ -24,7 +24,7 @@ services:
       - key: URDU_VITS_CHECKPOINT
         value: /data/models/vitsiboy_ckpt_339000.pt
       - key: ALLOWED_ORIGINS
-        value: https://sharpjunior.me,https://www.sharpjunior.me
+        value: https://sharpjunior.me,https://www.sharpjunior.me,https://sharpjunior-app.vercel.app
       - key: PYTHONUNBUFFERED
         value: "1"
 
@@ -43,4 +43,4 @@ services:
       sizeGB: 5
     envVars:
       - key: ALLOWED_ORIGINS
-        value: https://sharpjunior.me,https://www.sharpjunior.me
+        value: https://sharpjunior.me,https://www.sharpjunior.me,https://sharpjunior-app.vercel.app
