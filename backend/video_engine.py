@@ -11,7 +11,7 @@ import re
 import shutil
 import subprocess
 import uuid
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
@@ -1169,6 +1169,46 @@ async def _fetch_together_image(http_client: httpx.AsyncClient, prompt: str, idx
     return False
 
 
+_CARD_RUNS: set[str] = set()  # jin videos mein fallback card laga, unhein cache nahi karna
+
+
+async def _fetch_cloudflare_image(http_client: httpx.AsyncClient, prompt: str, idx: int, output_path: str) -> bool:
+    account_id = os.environ.get("CF_ACCOUNT_ID", "").strip()
+    api_token = os.environ.get("CF_API_TOKEN", "").strip()
+    if not account_id or not api_token:
+        print("[CF IMAGE] CF_ACCOUNT_ID ya CF_API_TOKEN set nahi")
+        return False
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    for attempt in range(3):
+        try:
+            resp = await http_client.post(
+                url,
+                headers={"Authorization": f"Bearer {api_token}"},
+                json={"prompt": prompt[:2048], "steps": 4},
+                timeout=60.0,
+            )
+            if resp.status_code == 429 and attempt < 2:
+                await asyncio.sleep(3.0 * (attempt + 1))
+                continue
+            if resp.status_code != 200:
+                print(f"[CF IMAGE SKIP] Scene {idx} status={resp.status_code} body={resp.text[:200]}")
+                return False
+            b64 = (resp.json().get("result") or {}).get("image")
+            if not b64:
+                print(f"[CF IMAGE SKIP] Scene {idx} response mein image nahi")
+                return False
+            # model square image deta hai: stretch ke bajaye 16:9 crop
+            with Image.open(io.BytesIO(base64.b64decode(b64))) as im:
+                framed = ImageOps.fit(im.convert("RGB"), (1280, 720), Image.Resampling.LANCZOS)
+                framed.save(output_path, "JPEG", quality=94, optimize=True)
+            print(f"[CF IMAGE OK] Scene {idx}")
+            return True
+        except Exception as exc:
+            print(f"[CF IMAGE EXC] Scene {idx}: {str(exc)[:150]}")
+            return False
+    return False
+
+
 async def generate_scene_image(
     semaphore: asyncio.Semaphore,
     character_desc: str,
@@ -1187,6 +1227,10 @@ async def generate_scene_image(
     output_path = str(VIDEO_DIR / f"temp_{run_id}_scene_{idx}.jpg")
 
     async with httpx.AsyncClient(timeout=30.0) as http_client:
+        async with semaphore:
+            if await _fetch_cloudflare_image(http_client, full_prompt, idx, output_path):
+                return output_path
+
         if _get_together_key():
             async with semaphore:
                 if await _fetch_together_image(http_client, full_prompt, idx, output_path):
@@ -1212,6 +1256,7 @@ async def generate_scene_image(
                         print(f"[HF IMAGE SKIP] Scene {idx} ({hf_model}): {str(hf_exc)[:65]}")
 
     _render_fallback_card(idx, output_path, scene_action=safe_action, emotion=emotion)
+    _CARD_RUNS.add(run_id)
     print(f"[SAFE NATURAL CARD] Scene {idx} rendered")
     return output_path
 
@@ -1586,7 +1631,8 @@ async def create_story_video(topic: str, language: str = "en", gender: str = "fe
     fresh_seed = uuid.uuid4().hex[:8] if regenerate else ""
     print(f"[BRAINBOX] Creating {'new ' if regenerate else ''}story: {topic} ({lang_key})")
     result = await _render_story_pipeline(topic, lang_key, gender_key, "story", include_pages=True, fresh_seed=fresh_seed)
-    save_cached_video("brainbox", topic, lang_key, gender_key, result)
+    if result["storyId"] not in _CARD_RUNS:
+        save_cached_video("brainbox", topic, lang_key, gender_key, result)
     print(f"[BRAINBOX] Ready -> {result['videoUrl']}")
     return result
 
@@ -1623,7 +1669,8 @@ async def create_falah_video(topic: str, category: str = "worship", language: st
     result = await _render_story_pipeline(
         prompt_topic, lang_key, gender_key, "falah", include_pages=False, fresh_seed=fresh_seed, outline=points or None
     )
-    save_cached_video("falah", cache_topic, lang_key, gender_key, result)
+    if result["storyId"] not in _CARD_RUNS:
+        save_cached_video("falah", cache_topic, lang_key, gender_key, result)
     print(f"[FALAH] Ready -> {result['videoUrl']}")
     return result
 
@@ -1664,6 +1711,7 @@ async def create_task_video(topic: str, task_title: str = "", language: str = "e
         task_prompt, lang_key, gender_key, "task", include_pages=True, fresh_seed=fresh_seed,
         outline=points or None, outline_kind="task",
     )
-    save_cached_video("tasktown", cache_topic, lang_key, gender_key, result)
+    if result["storyId"] not in _CARD_RUNS:
+        save_cached_video("tasktown", cache_topic, lang_key, gender_key, result)
     print(f"[TASKTOWN] Ready -> {result['videoUrl']}")
     return result
